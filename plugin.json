@@ -1,0 +1,112 @@
+{
+    "$schema": "https://raw.githubusercontent.com/AdminBolt/plugin-sdk/main/schema/plugin.schema.json",
+    "id": "tawkto",
+    "name": "Tawk.to Live Chat",
+    "version": "1.0.0",
+    "description": "Puts your tawk.to chat widget in the customer panel, with the signed-in customer already identified to the agent answering.",
+    "author": {
+        "name": "AdminBolt",
+        "url": "https://adminbolt.com"
+    },
+    "license": "MIT",
+    "homepage": "https://github.com/AdminBolt/plugin-tawkto",
+    "sdk": "^1.0.6",
+    "panel": ">=1.9.0",
+    "icon": "heroicon-o-chat-bubble-left-right",
+    "category": "integrations",
+    "runtime": {
+        "php": "^8.2",
+        "entrypoint": "public/index.php",
+        "transport": "http"
+    },
+    "api": {
+        "scopes": [
+            "client:account:read"
+        ]
+    },
+    "hooks": [
+        "plugin.configured"
+    ],
+    "settings": [
+        {
+            "key": "property_id",
+            "type": "string",
+            "label": "Property ID",
+            "required": true,
+            "help": "In tawk.to, under Administration - Chat Widget, the widget code reads embed.tawk.to/AAAA/BBBB. This is AAAA."
+        },
+        {
+            "key": "widget_id",
+            "type": "string",
+            "label": "Widget ID",
+            "default": "default",
+            "help": "The BBBB half of the same line. Leave it as default unless you made a second widget on this property."
+        },
+        {
+            "key": "api_key",
+            "type": "secret",
+            "label": "API key for secure mode",
+            "help": "Optional, from Administration - Property Settings. With it the panel signs each customer's email address, so tawk.to can trust that the person in the chat is who the panel says they are. Turn Secure Mode on in tawk.to as well, or the signature is ignored."
+        },
+        {
+            "key": "identify_visitors",
+            "type": "bool",
+            "label": "Tell tawk.to who the customer is",
+            "default": true,
+            "help": "Sends the signed-in customer's name and email address so the agent opens the chat already knowing who they are talking to. Off means every chat starts anonymous."
+        },
+        {
+            "key": "display",
+            "type": "select",
+            "label": "How the chat opens",
+            "default": "maximized",
+            "options": {
+                "maximized": "Open the chat panel as soon as the page loads",
+                "bubble": "Leave the chat bubble closed until the customer clicks it",
+                "inline": "Draw the chat inside the page, for a widget set to Inline in tawk.to"
+            }
+        },
+        {
+            "key": "sidebar_link",
+            "type": "bool",
+            "label": "Link to live chat from the customer's sidebar",
+            "default": true,
+            "help": "A line under the customer's navigation, on every page, pointing at the Live Chat page."
+        }
+    ],
+    "ui": [
+        {
+            "panel": "client",
+            "slug": "live-chat",
+            "title": "Live Chat",
+            "icon": "heroicon-o-chat-bubble-left-right",
+            "group": "Support",
+            "render": "iframe",
+            "height": "fill",
+            "edge_to_edge": true
+        },
+        {
+            "panel": "admin",
+            "slug": "tawkto",
+            "title": "Tawk.to",
+            "icon": "heroicon-o-chat-bubble-left-right",
+            "group": "Plugins"
+        }
+    ],
+    "slots": [
+        {
+            "panel": "client",
+            "position": "sidebar.nav.end",
+            "slug": "chat-link",
+            "label": "A link to live chat under the customer's navigation",
+            "cache": 300
+        },
+        {
+            "panel": "admin",
+            "position": "content.start",
+            "slug": "unconfigured-notice",
+            "label": "A notice above every admin page while the widget has no property ID",
+            "cache": 300
+        }
+    ]
+}

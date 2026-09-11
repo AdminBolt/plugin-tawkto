@@ -1,0 +1,31 @@
+{
+    "name": "adminbolt/plugin-tawkto",
+    "description": "The tawk.to live chat widget, in the AdminBolt customer panel",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.2",
+        "adminbolt/plugin-sdk": "^1.0.6"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "AdminBolt\\TawkTo\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "AdminBolt\\TawkTo\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Chat</title>
+<style>
+/*
+ * A frame inside a panel that has already made these decisions, so this
+ * borrows rather than invents: the system font stack, the viewer's colour
+ * scheme, and nothing else. What a customer should notice on this page is the
+ * chat window, not the page around it.
+ */
+:root {
+    color-scheme: light dark;
+    --ink: #18181b;
+    --muted: #52525b;
+    --ground: #ffffff;
+    --card: #fafafa;
+    --edge: #e4e4e7;
+    --link: #2563eb;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --ink: #f4f4f5;
+        --muted: #a1a1aa;
+        --ground: #18181b;
+        --card: #27272a;
+        --edge: #3f3f46;
+        --link: #93c5fd;
+    }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+body {
+    background: var(--ground);
+    color: var(--ink);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+#chat {
+    display: flex;
+    min-height: 100%;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+}
+
+/* An inline widget draws its own chat window, so it takes the whole frame. */
+#chat.inline {
+    display: block;
+    padding: 0;
+}
+
+#chat.inline > div {
+    height: 100vh;
+    width: 100%;
+}
+
+.notice {
+    background: var(--card);
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    max-width: 30rem;
+    padding: 20px 22px;
+    text-align: center;
+}
+
+.notice h1 {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 6px;
+}
+
+.notice p {
+    color: var(--muted);
+    margin: 0;
+}
+
+.notice p + p {
+    margin-top: 10px;
+}
+
+.notice a {
+    color: var(--link);
+}
+
+/* While the widget is arriving, and gone once it has. */
+.waiting {
+    animation: fade 1.4s ease-in-out infinite;
+}
+
+@keyframes fade {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .waiting { animation: none; }
+}
+
+body.ready .notice.waiting {
+    display: none;
+}
+</style>
+</head>
+<body>
+<main id="chat">
+    <div class="notice waiting" id="state">
+        <h1>Connecting you to support</h1>
+        <p>One moment.</p>
+    </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
