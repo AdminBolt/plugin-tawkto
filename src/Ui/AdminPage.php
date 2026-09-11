@@ -8,6 +8,8 @@ use AdminBolt\Plugin\Plugin;
 use AdminBolt\Plugin\Ui\Action;
 use AdminBolt\Plugin\Ui\Alert;
 use AdminBolt\Plugin\Ui\Column;
+use AdminBolt\Plugin\Ui\Field;
+use AdminBolt\Plugin\Ui\Form;
 use AdminBolt\Plugin\Ui\Page;
 use AdminBolt\Plugin\Ui\Section;
 use AdminBolt\Plugin\Ui\Stat;
@@ -16,6 +18,7 @@ use AdminBolt\Plugin\Ui\Text;
 use AdminBolt\Plugin\Ui\UiRequest;
 use AdminBolt\Plugin\Ui\UiResponse;
 use AdminBolt\TawkTo\Activity;
+use AdminBolt\TawkTo\Settings;
 use AdminBolt\TawkTo\Widget;
 
 /**
@@ -26,9 +29,13 @@ use AdminBolt\TawkTo\Widget;
  * correctly and whether customers are finding the page, so that is what this
  * page is for.
  *
- * It does not edit the credentials. Those are the plugin's settings, the
- * panel already renders a form for them and stores them encrypted, and a
- * second place to type a property ID is one place too many.
+ * It also carries the settings form. That is not where a plugin's
+ * credentials belong: the manifest declares them, and a panel that renders
+ * that declaration stores them encrypted and hands them back. This panel
+ * writes those settings at their declared defaults and offers nothing to
+ * change them with, and a secret has no default, so the API key that turns
+ * on secure mode could never be set at all. A form here is the difference
+ * between a plugin that can be configured and one that cannot.
  */
 final class AdminPage
 {
@@ -38,7 +45,8 @@ final class AdminPage
 
     public function render(UiRequest $request): Page
     {
-        $widget = Widget::fromSettings($this->plugin);
+        $settings = Settings::for($this->plugin);
+        $widget = Widget::from($settings);
         $activity = new Activity($this->plugin->store());
 
         $page = Page::make('Tawk.to Live Chat')
@@ -51,6 +59,11 @@ final class AdminPage
                 Action::make('forget-activity', 'Clear the list')
                     ->icon('heroicon-o-trash')
                     ->confirm('The counts are kept. Only the rows below go.'),
+                Action::make('forget-api-key', 'Forget the API key')
+                    ->icon('heroicon-o-key')
+                    ->danger()
+                    ->disabled(!$settings->hasApiKey(), 'No API key is stored.')
+                    ->confirm('Secure mode goes off with it. Customers can still chat, but tawk.to will take the browser\'s word for who they are.'),
             )
             ->stats(
                 Stat::make('Opened today', $activity->openedToday())
@@ -71,9 +84,140 @@ final class AdminPage
         }
 
         return $page
+            ->add($this->settings($widget, $settings))
             ->add($this->connection($widget, $activity))
             ->add($this->reach($widget))
             ->add($this->recentlyOpened($activity));
+    }
+
+    /**
+     * The form the credentials are actually set in.
+     *
+     * The API key is a write-only field: it is never sent to the page, and a
+     * blank one on the way back means the operator did not retype it rather
+     * than that they want it gone. Forgetting it is its own button, so that
+     * changing a widget ID cannot throw a credential away by accident.
+     */
+    private function settings(Widget $widget, Settings $settings): Section
+    {
+        return Section::make('Settings')
+            ->icon('heroicon-o-adjustments-horizontal')
+            ->description('Kept by the plugin itself, in its own directory. Whatever is saved here is what it uses.')
+            ->add(
+                Form::make('save-settings')
+                    ->fields(
+                        Field::text('property_id', 'Property ID')
+                            ->required()
+                            ->value($widget->propertyId())
+                            ->placeholder('5f1a2b3c4d5e6f7a8b9c0d1e')
+                            ->help('In tawk.to, under Administration then Chat Widget, the widget code reads embed.tawk.to/AAAA/BBBB. This is AAAA.'),
+                        Field::text('widget_id', 'Widget ID')
+                            ->value($widget->widgetId())
+                            ->placeholder('default')
+                            ->help('The BBBB half of the same line.'),
+                        Field::secret('api_key', 'API key for secure mode')
+                            ->placeholder($settings->hasApiKey()
+                                ? 'Stored. Type a new one to replace it, or leave blank to keep it.'
+                                : 'Not set, so chats are not verified. From Administration then Property Settings.')
+                            ->help('With this the panel signs each customer\'s email address before tawk.to sees it. Switch Secure Mode on in tawk.to as well, or the signature is not checked.'),
+                        Field::toggle('identify_visitors', 'Tell tawk.to who the customer is')
+                            ->value($widget->identifiesVisitors())
+                            ->help('Off means every chat starts anonymous, whatever the panel knows.'),
+                        Field::select('display', 'How the chat opens', [
+                            Widget::DISPLAY_MAXIMIZED => 'Open the chat panel as soon as the page loads',
+                            Widget::DISPLAY_BUBBLE => 'Leave the chat bubble closed until the customer clicks it',
+                            Widget::DISPLAY_INLINE => 'Draw the chat inside the page, for a widget set to Inline in tawk.to',
+                        ])->value($widget->display()),
+                        Field::toggle('sidebar_link', 'Link to live chat from the customer\'s sidebar')
+                            ->value((bool) $settings->get('sidebar_link', true)),
+                    )
+                    ->submitLabel('Save settings')
+            );
+    }
+
+    /**
+     * Take what was typed in, once it is worth keeping.
+     *
+     * Every value here arrived over HTTP from a browser, so each one is
+     * checked on the way in rather than trusted because a field said it was
+     * required. The two identifiers get the strictest of it: they end up in
+     * the address of a script the customer's browser loads.
+     */
+    public function save(UiRequest $request): UiResponse
+    {
+        $settings = Settings::for($this->plugin);
+
+        $propertyId = trim((string) $request->input('property_id', ''));
+        $widgetId = trim((string) $request->input('widget_id', '')) ?: 'default';
+        $display = (string) $request->input('display', Widget::DISPLAY_MAXIMIZED);
+
+        $errors = [];
+
+        if ($propertyId === '') {
+            $errors['property_id'] = ['A property ID is what connects this panel to your tawk.to account.'];
+        } elseif (!Widget::isPropertyId($propertyId)) {
+            $errors['property_id'] = ['That is not a tawk.to property ID. They are 24 letters and digits, with no slashes or spaces.'];
+        }
+
+        if (!Widget::isWidgetId($widgetId)) {
+            $errors['widget_id'] = ['A widget ID is letters, digits, dashes and underscores. It is usually the word default.'];
+        }
+
+        if (!in_array($display, Widget::displays(), true)) {
+            $errors['display'] = ['Pick one of the three ways the chat can open.'];
+        }
+
+        if ($errors !== []) {
+            return UiResponse::invalid($errors, 'Nothing was saved.');
+        }
+
+        $values = [
+            'property_id' => $propertyId,
+            'widget_id' => $widgetId,
+            'display' => $display,
+            'identify_visitors' => $this->boolean($request->input('identify_visitors')),
+            'sidebar_link' => $this->boolean($request->input('sidebar_link')),
+        ];
+
+        $apiKey = trim((string) $request->input('api_key', ''));
+
+        if ($apiKey !== '') {
+            $values['api_key'] = $apiKey;
+        }
+
+        $settings->save($values);
+
+        // The recorded check describes the property that was configured a
+        // moment ago, which may not be this one.
+        (new Activity($this->plugin->store()))->forgetCheck();
+
+        return UiResponse::notify(
+            $settings->hasApiKey()
+                ? 'Saved. Customers reach chat at Support, and their email address is signed before tawk.to sees it.'
+                : 'Saved. Customers reach chat at Support. Add an API key to have the panel vouch for who they are.'
+        );
+    }
+
+    /**
+     * Drop the stored key, and say what stops working.
+     */
+    public function forgetApiKey(UiRequest $request): UiResponse
+    {
+        Settings::for($this->plugin)->forgetApiKey();
+
+        return UiResponse::notify('The API key is gone and secure mode is off. Chat still works; tawk.to just cannot verify who is in it.');
+    }
+
+    /**
+     * A toggle that is off may arrive as false, as "0", or not at all.
+     */
+    private function boolean(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return !in_array(strtolower(trim($value)), ['', '0', 'false', 'off', 'no'], true);
+        }
+
+        return (bool) $value;
     }
 
     /**
@@ -83,7 +227,7 @@ final class AdminPage
     {
         $section = Section::make('The connection')
             ->icon('heroicon-o-link')
-            ->description('Set in this plugin\'s settings. The API key is write-only: it can be replaced here but never read back.');
+            ->description('What the settings above add up to, and what tawk.to says about them.');
 
         $lines = [];
 
@@ -95,12 +239,12 @@ final class AdminPage
                 (string) $widget->embedUrl()
             );
         } else {
-            $lines[] = 'No usable property is configured, so the Live Chat page tells customers that chat is not set up.';
+            $lines[] = 'No usable property is configured, so the Live Chat page tells customers that chat is not set up. Fill in the form above.';
         }
 
         $lines[] = $widget->isSecure()
             ? 'Secure mode is on: each customer\'s email address is signed with your API key before the widget sees it, so tawk.to can tell a real customer from someone claiming to be one. Secure Mode has to be switched on in tawk.to as well for the signature to be checked.'
-            : 'Secure mode is off. Agents still see a name and an email address, but tawk.to takes the browser\'s word for them. Add the API key in settings to have the panel sign them.';
+            : 'Secure mode is off. Agents still see a name and an email address, but tawk.to takes the browser\'s word for them. Add the API key above to have the panel sign them.';
 
         $section->add(Text::markdown(implode("\n\n", $lines)));
 
@@ -126,9 +270,9 @@ final class AdminPage
             'Customers open **Live Chat** under Support in their own panel. The widget loads there with their name and email already filled in, so nobody has to introduce themselves before they can ask a question.',
         ];
 
-        $lines[] = $this->plugin->setting('sidebar_link', true)
+        $lines[] = Settings::for($this->plugin)->get('sidebar_link', true)
             ? 'A line under their navigation links to that page from everywhere else in the panel.'
-            : 'The link under their navigation is switched off in settings, so the page is only reachable from the Support menu.';
+            : 'The link under their navigation is switched off above, so the page is only reachable from the Support menu.';
 
         if ($widget->directChatUrl() !== null) {
             $lines[] = sprintf(

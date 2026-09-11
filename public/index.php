@@ -5,13 +5,9 @@
  *
  * Everything below runs outside the panel: its own process, its own user, its
  * own release cycle. Read top to bottom it is the whole plugin: a page the
- * customer opens to talk to somebody, a page the operator opens to see
- * whether that is working, and two lines drawn in the panel's own chrome.
- *
- * What is not here is a settings form. The credentials are declared in
- * plugin.json, so the panel renders the form, stores them encrypted and hands
- * them back through runtime.json. The API key is a secret setting, which the
- * panel will let an operator replace but never read back.
+ * customer opens to talk to somebody, a page the operator opens to configure
+ * that and see whether it is working, and two lines drawn in the panel's own
+ * chrome.
  */
 
 declare(strict_types=1);
@@ -42,9 +38,18 @@ $plugin->action('state', $chat->state(...));
 // The operator's page, in the admin panel. A different question - is this
 // connected, and are customers finding it - for a different person, which is
 // why it is a page of its own rather than a section on the customer's.
+//
+// It is also where the credentials are set, which is not where they belong.
+// The manifest declares them so that a panel which renders its settings form
+// stores them encrypted; this panel writes them at their defaults and offers
+// nothing to change them with, and a secret has no default. Until that form
+// exists, a plugin with an unsettable API key is a plugin with a feature
+// nobody can switch on.
 $admin = new AdminPage($plugin);
 
 $plugin->page('tawkto', $admin->render(...));
+$plugin->action('save-settings', $admin->save(...));
+$plugin->action('forget-api-key', $admin->forgetApiKey(...));
 $plugin->action('check-widget', $admin->check(...));
 $plugin->action('forget-activity', $admin->forget(...));
 

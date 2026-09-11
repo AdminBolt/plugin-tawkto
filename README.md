@@ -10,9 +10,9 @@ are talking to, because the panel told tawk.to rather than asking the customer
 to type it in.
 
 - **Configured from the admin panel.** The property ID, widget ID and API key
-  are the plugin's settings, so the panel renders the form, stores them
-  encrypted and hands them back at runtime. The API key is a `secret`
-  setting: it can be replaced in the panel but never read back out of it.
+  are set on the plugin's own page, under Plugins - Tawk.to. The API key field
+  is write-only: it is never sent back to the page, and leaving it blank keeps
+  the one already stored.
 - **Shown to the end user.** A Live Chat page in the client panel, and a link
   to it under the customer's navigation on every other page.
 - **The customer is already known.** Their name and email address come from
@@ -25,6 +25,8 @@ to type it in.
   cannot tell by reading the settings back.
 
 ## Settings
+
+Set them on the plugin's admin page, under Plugins - Tawk.to.
 
 | Setting | |
 | --- | --- |
@@ -40,18 +42,31 @@ with the API key; tawk.to only checks that signature once Secure Mode is
 switched on in the property's own settings. Turn on one without the other and
 chat still works, it is just not verified.
 
+### Why the form is on the plugin's page
+
+It should not be. The SDK's answer to configuration is the manifest's
+`settings` block: the panel renders the form, encrypts what is typed into it
+and hands it back through `runtime.json`, which is the right home for a
+credential. This plugin still declares its settings there.
+
+What the panel does today is write those settings at their declared defaults
+and offer nothing to change them with, and a `secret` has no default by rule.
+So the API key that turns secure mode on could never be set at all. Until the
+panel grows that form, the plugin carries its own.
+
+The rule between the two is that the saved value wins and the manifest default
+sits underneath it. The plugin keeps what was saved in its own directory,
+alongside the `runtime.json` that already holds a live panel API secret, in a
+file only the plugin's own system user can read.
+
 ## What it draws
 
 | Where | What |
 | --- | --- |
 | Client, **Support - Live Chat** | The widget, loaded with the customer's identity already applied. |
 | Client, under the navigation | One line linking to that page. |
-| Admin, **Plugins - Tawk.to** | What is connected, whether tawk.to answered, and the last ten customers to open the page. |
+| Admin, **Plugins - Tawk.to** | The settings form, what is connected, whether tawk.to answered, and the last ten customers to open the page. |
 | Admin, above every page | A warning, only while no property ID is set. |
-
-The admin page does not edit the credentials. The panel already renders a form
-for the settings, and a second place to type a property ID is one place too
-many.
 
 ## Why the chat page is a frame
 

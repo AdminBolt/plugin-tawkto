@@ -9,6 +9,7 @@ use AdminBolt\Plugin\Ui\Alert;
 use AdminBolt\Plugin\Ui\Page;
 use AdminBolt\Plugin\Ui\Text;
 use AdminBolt\Plugin\Ui\UiRequest;
+use AdminBolt\TawkTo\Settings;
 use AdminBolt\TawkTo\Widget;
 
 /**
@@ -41,11 +42,13 @@ final class Slots
     {
         $page = Page::make('');
 
-        if (!$this->plugin->setting('sidebar_link', true)) {
+        $settings = Settings::for($this->plugin);
+
+        if (!$settings->get('sidebar_link', true)) {
             return $page;
         }
 
-        if (!Widget::fromSettings($this->plugin)->isConfigured()) {
+        if (!Widget::from($settings)->isConfigured()) {
             return $page;
         }
 

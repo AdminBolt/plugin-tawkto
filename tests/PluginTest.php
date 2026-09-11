@@ -14,6 +14,7 @@ use AdminBolt\Plugin\Ui\UiRequest;
 use AdminBolt\TawkTo\Activity;
 use AdminBolt\TawkTo\Ui\AdminPage;
 use AdminBolt\TawkTo\Ui\ChatApp;
+use AdminBolt\TawkTo\Settings;
 use AdminBolt\TawkTo\Ui\Slots;
 use AdminBolt\TawkTo\Visitor;
 use AdminBolt\TawkTo\Widget;
@@ -118,6 +119,32 @@ final class PluginTest extends TestCase
                 ? ['id' => 7, 'username' => 'acme', 'grant' => 'grant-token']
                 : [],
         ]);
+    }
+
+    /** An operator submitting the settings form on the admin page. */
+    private function submission(array $input): UiRequest
+    {
+        return UiRequest::fromArray([
+            'slug' => 'tawkto',
+            'panel' => 'admin',
+            'viewer' => ['id' => 1, 'name' => 'Operator'],
+            'action' => 'save-settings',
+            'input' => $input,
+        ]);
+    }
+
+    /** Everything the settings form sends, so a test only names what it changes. */
+    private function submitted(array $overrides = []): array
+    {
+        return [
+            'property_id' => self::PROPERTY,
+            'widget_id' => 'default',
+            'api_key' => '',
+            'identify_visitors' => true,
+            'display' => 'maximized',
+            'sidebar_link' => true,
+            ...$overrides,
+        ];
     }
 
     public function test_the_shipped_manifest_is_valid(): void
@@ -417,6 +444,178 @@ final class PluginTest extends TestCase
 
         self::assertStringContainsString('not answering', json_encode($unconfigured, JSON_THROW_ON_ERROR));
         self::assertSame([], $configured->jsonSerialize()['components']);
+    }
+
+    public function test_the_operator_can_set_the_credentials_from_the_admin_page(): void
+    {
+        // The reason this form exists: the panel writes the manifest settings
+        // at their defaults and has nothing to change them with, and a secret
+        // has no default, so an API key set nowhere else would never be set.
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+
+        $response = (new AdminPage($plugin))->save($this->submission($this->submitted([
+            'api_key' => 'the-api-key',
+            'widget_id' => '1abc2def',
+        ])));
+
+        self::assertFalse($response->hasErrors());
+
+        $widget = Widget::fromSettings($plugin);
+
+        self::assertTrue($widget->isConfigured());
+        self::assertSame(self::PROPERTY, $widget->propertyId());
+        self::assertSame('1abc2def', $widget->widgetId());
+        self::assertTrue($widget->isSecure());
+        self::assertSame(hash_hmac('sha256', 'jo@example.com', 'the-api-key'), $widget->hashFor('jo@example.com'));
+    }
+
+    public function test_what_the_operator_saved_wins_over_the_manifest_default(): void
+    {
+        $plugin = $this->plugin($this->configured(['display' => 'maximized']), data: $this->dataDirectory());
+
+        (new AdminPage($plugin))->save($this->submission($this->submitted(['display' => 'inline'])));
+
+        self::assertSame('inline', Widget::fromSettings($plugin)->display());
+    }
+
+    public function test_a_blank_api_key_keeps_the_one_already_stored(): void
+    {
+        // A secret field is write-only, so the page it came from never had
+        // the current value to send back. Blank means "I did not retype it".
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+        $page = new AdminPage($plugin);
+
+        $page->save($this->submission($this->submitted(['api_key' => 'the-api-key'])));
+        $page->save($this->submission($this->submitted(['api_key' => '', 'widget_id' => 'second'])));
+
+        $widget = Widget::fromSettings($plugin);
+
+        self::assertSame('second', $widget->widgetId());
+        self::assertTrue($widget->isSecure());
+    }
+
+    public function test_a_new_api_key_replaces_the_old_one(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+        $page = new AdminPage($plugin);
+
+        $page->save($this->submission($this->submitted(['api_key' => 'first-key'])));
+        $page->save($this->submission($this->submitted(['api_key' => 'second-key'])));
+
+        self::assertSame(
+            hash_hmac('sha256', 'jo@example.com', 'second-key'),
+            Widget::fromSettings($plugin)->hashFor('jo@example.com')
+        );
+    }
+
+    public function test_the_api_key_can_be_thrown_away_on_purpose(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+        $page = new AdminPage($plugin);
+
+        $page->save($this->submission($this->submitted(['api_key' => 'the-api-key'])));
+        self::assertTrue(Settings::for($plugin)->hasApiKey());
+
+        $page->forgetApiKey($this->request('tawkto', 'admin'));
+
+        self::assertFalse(Settings::for($plugin)->hasApiKey());
+        self::assertFalse(Widget::fromSettings($plugin)->isSecure());
+        // Chat still works without it, it is just not verified.
+        self::assertTrue(Widget::fromSettings($plugin)->isConfigured());
+    }
+
+    public function test_an_identifier_that_would_not_work_is_refused_under_its_field(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+
+        $response = (new AdminPage($plugin))->save($this->submission($this->submitted([
+            'property_id' => '"></script><script>alert(1)',
+        ])));
+
+        self::assertTrue($response->hasErrors());
+        self::assertArrayHasKey('property_id', $response->jsonSerialize()['errors']);
+        // Nothing was saved, so nothing half-configured is left behind.
+        self::assertFalse(Widget::fromSettings($plugin)->isConfigured());
+    }
+
+    public function test_an_empty_property_id_says_so_rather_than_failing_a_pattern(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+
+        $response = (new AdminPage($plugin))->save($this->submission($this->submitted(['property_id' => ''])));
+
+        self::assertStringContainsString(
+            'what connects this panel',
+            $response->jsonSerialize()['errors']['property_id'][0]
+        );
+    }
+
+    public function test_a_toggle_switched_off_is_saved_as_off(): void
+    {
+        $plugin = $this->plugin($this->configured(), data: $this->dataDirectory());
+
+        (new AdminPage($plugin))->save($this->submission($this->submitted([
+            'identify_visitors' => false,
+            'sidebar_link' => false,
+        ])));
+
+        self::assertFalse(Widget::fromSettings($plugin)->identifiesVisitors());
+        self::assertSame(
+            [],
+            (new Slots($plugin))->chatLink($this->request('chat-link'))->jsonSerialize()['components']
+        );
+    }
+
+    public function test_saving_forgets_a_check_that_described_the_old_property(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+        $activity = new Activity($plugin->store());
+        $activity->recordCheck(true, 'Some older property answered.');
+
+        (new AdminPage($plugin))->save($this->submission($this->submitted()));
+
+        self::assertNull((new Activity($plugin->store()))->lastCheck());
+    }
+
+    public function test_the_stored_api_key_is_never_drawn_on_the_page(): void
+    {
+        $plugin = $this->plugin([], data: $this->dataDirectory());
+        $page = new AdminPage($plugin);
+        $page->save($this->submission($this->submitted(['api_key' => 'the-api-key'])));
+
+        $plugin->page('tawkto', $page->render(...));
+
+        [$headers, $body] = $this->uiDelivery('tawkto');
+        $result = $plugin->httpRuntime()->handle('POST', '/ui/tawkto', $headers, $body);
+
+        self::assertStringNotContainsString('the-api-key', $result->body);
+        self::assertStringContainsString('Stored.', $result->body);
+    }
+
+    public function test_the_form_submits_to_an_action_the_entrypoint_registers(): void
+    {
+        $plugin = $this->plugin($this->configured(), data: $this->dataDirectory());
+        $plugin->page('tawkto', (new AdminPage($plugin))->render(...));
+
+        [$headers, $body] = $this->uiDelivery('tawkto');
+        $rendered = $plugin->httpRuntime()->handle('POST', '/ui/tawkto', $headers, $body)->json()['page'];
+
+        $form = null;
+
+        foreach ($rendered['components'] as $component) {
+            foreach ($component['components'] ?? [] as $inner) {
+                if (($inner['type'] ?? null) === 'form') {
+                    $form = $inner;
+                }
+            }
+        }
+
+        self::assertNotNull($form, 'The admin page draws no settings form.');
+        self::assertSame('save-settings', $form['action']);
+        self::assertStringContainsString(
+            "action('" . $form['action'] . "'",
+            (string) file_get_contents(__DIR__ . '/../public/index.php')
+        );
     }
 
     public function test_an_unsigned_request_never_reaches_the_plugin(): void

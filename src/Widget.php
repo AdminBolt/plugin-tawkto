@@ -38,14 +38,25 @@ final class Widget
     ) {
     }
 
+    /**
+     * What the operator configured, from wherever it was configured.
+     *
+     * {@see Settings} is the one place that knows whether that was this
+     * plugin's own form or the manifest's defaults, so nothing else has to.
+     */
     public static function fromSettings(Plugin $plugin): self
     {
+        return self::from(Settings::for($plugin));
+    }
+
+    public static function from(Settings $settings): self
+    {
         return new self(
-            propertyId: self::text($plugin->setting('property_id')),
-            widgetId: self::text($plugin->setting('widget_id', 'default')) ?: 'default',
-            apiKey: self::text($plugin->setting('api_key')),
-            display: self::text($plugin->setting('display', self::DISPLAY_MAXIMIZED)) ?: self::DISPLAY_MAXIMIZED,
-            identifyVisitors: (bool) $plugin->setting('identify_visitors', true),
+            propertyId: self::text($settings->get('property_id')),
+            widgetId: self::text($settings->get('widget_id', 'default')) ?: 'default',
+            apiKey: self::text($settings->get('api_key')),
+            display: self::text($settings->get('display', self::DISPLAY_MAXIMIZED)) ?: self::DISPLAY_MAXIMIZED,
+            identifyVisitors: (bool) $settings->get('identify_visitors', true),
         );
     }
 
@@ -72,7 +83,7 @@ final class Widget
 
     public function display(): string
     {
-        return in_array($this->display, [self::DISPLAY_MAXIMIZED, self::DISPLAY_BUBBLE, self::DISPLAY_INLINE], true)
+        return in_array($this->display, self::displays(), true)
             ? $this->display
             : self::DISPLAY_MAXIMIZED;
     }
@@ -152,14 +163,34 @@ final class Widget
         return $problems;
     }
 
+    /**
+     * Whether a property ID is one, asked before it is stored as well as
+     * after, so a form can reject it under the field it was typed into.
+     */
+    public static function isPropertyId(string $value): bool
+    {
+        return preg_match(self::PROPERTY_PATTERN, $value) === 1;
+    }
+
+    public static function isWidgetId(string $value): bool
+    {
+        return preg_match(self::WIDGET_PATTERN, $value) === 1;
+    }
+
+    /** @return list<string> */
+    public static function displays(): array
+    {
+        return [self::DISPLAY_MAXIMIZED, self::DISPLAY_BUBBLE, self::DISPLAY_INLINE];
+    }
+
     private function hasUsableProperty(): bool
     {
-        return preg_match(self::PROPERTY_PATTERN, $this->propertyId) === 1;
+        return self::isPropertyId($this->propertyId);
     }
 
     private function hasUsableWidget(): bool
     {
-        return preg_match(self::WIDGET_PATTERN, $this->widgetId) === 1;
+        return self::isWidgetId($this->widgetId);
     }
 
     private static function text(mixed $value): string
