@@ -1,0 +1,146 @@
+name: Publish to the plugins platform
+
+# Uploads the plugin's zip to the plugins platform through POST /api/v1/publish, then its
+# screenshots through POST /api/v1/plugins/<id>/images, light and dark together.
+#
+#   push to main       builds, checks and uploads when the push changes the version in plugin.json
+#   run by hand        builds and checks, then uploads unless "upload" is off; the changelog and
+#                      platform URL can be set for that run, and any branch can be picked
+#
+# A token for a staff account publishes immediately and marks the listing official. The
+# platform takes the same bytes for a version it already has as a no-op, so a re-run is safe,
+# and refuses different bytes under that version with 409, so a forgotten bump fails loudly.
+# Every run keeps the zip it built as an artifact.
+#
+# Repository secret:   PLUGINS_PLATFORM_TOKEN   php artisan platform:token <email> on the platform
+# Optional secret:     PLUGINS_PRELAUNCH_TOKEN  the platform's PRELAUNCH_API_TOKEN, until launch
+# Optional variable:   PLUGINS_PLATFORM_URL     default https://plugins.adminbolt.com
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to the platform (off builds and checks the zip only)
+        type: boolean
+        default: true
+      changelog:
+        description: Changelog stored with the version (default names the commit)
+        type: string
+        required: false
+      platform_url:
+        description: Platform URL for this run (default PLUGINS_PLATFORM_URL, then plugins.adminbolt.com)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide what this run does
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          UPLOAD_INPUT: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          read_version() { python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])'; }
+
+          version=$(read_version < plugin.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "upload=$UPLOAD_INPUT" >> "$GITHUB_OUTPUT"
+            echo "Run by hand: version $version, upload $UPLOAD_INPUT." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          previous=""
+          # The first push to a branch has no "before" commit; that counts as a release.
+          if git cat-file -e "${BEFORE}:plugin.json" 2>/dev/null; then
+            previous=$(git show "${BEFORE}:plugin.json" | read_version)
+          fi
+
+          if [ "$version" != "$previous" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+            echo "Publishing version $version."
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            echo "plugin.json is still at $version; nothing to publish." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The lowest PHP the manifest allows, the same as CI, so the vendor/ that ships is the
+      # one CI checked.
+      - name: Set up PHP
+        if: steps.release.outputs.build == 'true'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: curl, json
+          coverage: none
+          tools: composer
+
+      # When composer.json takes the SDK from a path, it is built from the SDK's main branch,
+      # where CI tests it, at that path. A plugin on a released SDK ignores the checkout.
+      - name: Check out the SDK beside the plugin
+        if: steps.release.outputs.build == 'true'
+        run: |
+          git clone --depth 1 --branch main https://github.com/AdminBolt/plugin-sdk ../../../plugin-sdk
+          echo "SDK at $(git -C ../../../plugin-sdk rev-parse --short HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the plugin
+        if: steps.release.outputs.build == 'true'
+        run: python3 scripts/check-plugin.py .
+
+      - name: Build the archive
+        id: zip
+        if: steps.release.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          archive=$(scripts/make-zip.sh build)
+          mkdir payload
+          unzip -q "$archive" -d payload
+          python3 scripts/check-plugin.py payload --built
+          sha256sum "$archive" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "path=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the archive
+        if: steps.release.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-${{ steps.release.outputs.version }}
+          path: ${{ steps.zip.outputs.path }}
+          if-no-files-found: error
+
+      - name: Upload to the platform
+        if: steps.release.outputs.upload == 'true'
+        env:
+          ARCHIVE: ${{ steps.zip.outputs.path }}
+          PLATFORM_URL: ${{ inputs.platform_url || vars.PLUGINS_PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLUGINS_PLATFORM_TOKEN }}
+          PRELAUNCH_TOKEN: ${{ secrets.PLUGINS_PRELAUNCH_TOKEN }}
+          CHANGELOG_INPUT: ${{ inputs.changelog }}
+        run: |
+          set -euo pipefail
+          export CHANGELOG="${CHANGELOG_INPUT:-Published from ${GITHUB_REPOSITORY}@${GITHUB_SHA::12}}"
+          scripts/publish.sh "$ARCHIVE" | tee -a "$GITHUB_STEP_SUMMARY"
