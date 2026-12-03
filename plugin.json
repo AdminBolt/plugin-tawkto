@@ -2,15 +2,15 @@
     "$schema": "https://raw.githubusercontent.com/AdminBolt/plugin-sdk/main/schema/plugin.schema.json",
     "id": "tawkto",
     "name": "Tawk.to Live Chat",
-    "version": "1.0.1",
-    "description": "Puts your tawk.to chat widget in the customer panel, with the signed-in customer already identified to the agent answering.",
+    "version": "1.1.0",
+    "description": "Live chat for your customers through tawk.to, with your hours and common answers on their page and every conversation and ticket listed in the admin panel.",
     "author": {
         "name": "AdminBolt",
         "url": "https://adminbolt.com"
     },
     "license": "MIT",
     "homepage": "https://github.com/AdminBolt/plugin-tawkto",
-    "sdk": "^1.0.6",
+    "sdk": "^1.0.10",
     "panel": ">=1.9.9",
     "icon": "icon.png",
     "category": "integrations",
@@ -19,13 +19,11 @@
         "entrypoint": "public/index.php",
         "transport": "http"
     },
-    "api": {
-        "scopes": [
-            "client:account:read"
-        ]
-    },
     "hooks": [
         "plugin.configured"
+    ],
+    "webhooks": [
+        "events"
     ],
     "settings": [
         {
@@ -33,7 +31,7 @@
             "type": "string",
             "label": "Property ID",
             "required": true,
-            "help": "In tawk.to, under Administration - Chat Widget, the widget code reads embed.tawk.to/AAAA/BBBB. This is AAAA."
+            "help": "In tawk.to, under Administration - Channels - Chat Widget, the direct chat link reads tawk.to/chat/AAAA/BBBB. This is AAAA."
         },
         {
             "key": "widget_id",
@@ -43,28 +41,17 @@
             "help": "The BBBB half of the same line. Leave it as default unless you made a second widget on this property."
         },
         {
-            "key": "api_key",
+            "key": "webhook_secret",
             "type": "secret",
-            "label": "API key for secure mode",
-            "help": "Optional, from Administration - Property Settings. With it the panel signs each customer's email address, so tawk.to can trust that the person in the chat is who the panel says they are. Turn Secure Mode on in tawk.to as well, or the signature is ignored."
+            "label": "Webhook secret key",
+            "help": "From the webhook you add in tawk.to. With it, conversations and tickets are listed in the panel."
         },
         {
             "key": "identify_visitors",
             "type": "bool",
-            "label": "Tell tawk.to who the customer is",
+            "label": "Tell the agent which account is chatting",
             "default": true,
-            "help": "Sends the signed-in customer's name and email address so the agent opens the chat already knowing who they are talking to. Off means every chat starts anonymous."
-        },
-        {
-            "key": "display",
-            "type": "select",
-            "label": "How the chat opens",
-            "default": "maximized",
-            "options": {
-                "maximized": "Open the chat panel as soon as the page loads",
-                "bubble": "Leave the chat bubble closed until the customer clicks it",
-                "inline": "Draw the chat inside the page, for a widget set to Inline in tawk.to"
-            }
+            "help": "Tags the chat with the customer's account username. Nothing else about the customer is sent."
         },
         {
             "key": "sidebar_link",
@@ -80,17 +67,53 @@
             "slug": "live-chat",
             "title": "Live Chat",
             "icon": "heroicon-o-chat-bubble-left-right",
-            "group": "Support",
-            "render": "iframe",
-            "height": "fill",
-            "edge_to_edge": true
+            "group": "Support"
+        },
+        {
+            "panel": "reseller",
+            "slug": "live-chat",
+            "title": "Live Chat",
+            "icon": "heroicon-o-chat-bubble-left-right"
         },
         {
             "panel": "admin",
             "slug": "tawkto",
-            "title": "Tawk.to",
+            "title": "Overview",
+            "icon": "heroicon-o-chart-bar",
+            "group": "Live Chat",
+            "sort": 10
+        },
+        {
+            "panel": "admin",
+            "slug": "conversations",
+            "title": "Conversations",
             "icon": "heroicon-o-chat-bubble-left-right",
-            "group": "Plugins"
+            "group": "Live Chat",
+            "sort": 20
+        },
+        {
+            "panel": "admin",
+            "slug": "tickets",
+            "title": "Tickets",
+            "icon": "heroicon-o-ticket",
+            "group": "Live Chat",
+            "sort": 30
+        },
+        {
+            "panel": "admin",
+            "slug": "customer-page",
+            "title": "Customer Page",
+            "icon": "heroicon-o-user-group",
+            "group": "Live Chat",
+            "sort": 40
+        },
+        {
+            "panel": "admin",
+            "slug": "settings",
+            "title": "Chat Settings",
+            "icon": "heroicon-o-cog-6-tooth",
+            "group": "Live Chat",
+            "sort": 50
         }
     ],
     "slots": [

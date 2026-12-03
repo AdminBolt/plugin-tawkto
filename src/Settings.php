@@ -8,30 +8,19 @@ use AdminBolt\Plugin\Plugin;
 use AdminBolt\Plugin\Storage\Store;
 
 /**
- * What the operator configured, and where it is kept.
+ * What the administrator configured.
  *
- * The SDK's answer to configuration is the manifest's `settings` block: the
- * panel renders the form, encrypts what is typed into it and hands it back
- * through runtime.json. That is the right place for a credential and this
- * plugin still declares its settings there.
- *
- * What the panel does today is write those settings at their declared
- * defaults and nothing else, and a secret has no default by rule. So the API
- * key that turns on secure mode had no way of ever being set, and the plugin
- * carries its own form until the panel grows one.
- *
- * The rule between the two is that the operator's saved value wins and the
- * manifest is the default underneath it. A panel that later offers its own
- * form does not fight this one: whatever was last saved here is what this
- * plugin uses, and clearing a value here falls back to the panel's.
+ * There are two forms: the panel's own, drawn from the manifest, and the one
+ * on this plugin's settings page. The last one saved wins. What this plugin's
+ * form saves is kept here and read first; when the panel's form changes a
+ * setting, the value kept here is dropped.
  */
 final class Settings
 {
-    /** The file, kept apart from the plugin's other state so that clearing
-     *  the activity list can never touch a credential. */
+    /** Apart from the plugin's other state, so clearing a list never touches it. */
     private const FILE = 'settings.json';
 
-    public function __construct(
+    private function __construct(
         private readonly Plugin $plugin,
         private readonly Store $store,
     ) {
@@ -39,63 +28,53 @@ final class Settings
 
     public static function for(Plugin $plugin): self
     {
-        return new self(
-            $plugin,
-            new Store($plugin->config()->path('data') . '/' . self::FILE)
-        );
+        return new self($plugin, new Store($plugin->config()->path('data') . '/' . self::FILE));
     }
 
-    /**
-     * What the operator saved, or what the manifest defaults to.
-     *
-     * A stored `false` is a saved value like any other, which is why this
-     * asks whether the key is there rather than whether it is truthy.
-     */
     public function get(string $key, mixed $default = null): mixed
     {
-        if ($this->store->has($key)) {
-            return $this->store->get($key);
-        }
-
-        return $this->plugin->setting($key, $default);
+        return $this->store->has($key) ? $this->store->get($key) : $this->plugin->setting($key, $default);
     }
 
-    public function isStoredHere(string $key): bool
+    public function text(string $key, string $default = ''): string
     {
-        return $this->store->has($key);
+        $value = $this->get($key, $default);
+
+        return is_string($value) ? trim($value) : $default;
     }
 
-    public function hasApiKey(): bool
+    public function enabled(string $key): bool
     {
-        $key = $this->get('api_key');
+        return (bool) $this->get($key, true);
+    }
 
-        return is_string($key) && $key !== '';
+    public function webhookSecret(): string
+    {
+        return $this->text('webhook_secret');
     }
 
     /**
-     * Save what an operator submitted.
+     * The questions and answers shown on the customer's page.
      *
-     * Only the keys handed over: a form that leaves the API key blank means
-     * "keep the one you have", because a secret field is write-only and the
-     * page it was submitted from never had the current value to send back.
-     *
-     * @param array<string, mixed> $values
+     * @return list<array{question: string, answer: string}>
      */
+    public function answers(): array
+    {
+        $answers = $this->get('answers', []);
+
+        return is_array($answers) ? array_values($answers) : [];
+    }
+
+    /** @param array<string, mixed> $values */
     public function save(array $values): void
     {
         $this->store->merge($values);
     }
 
-    /**
-     * Drop the API key, and with it secure mode.
-     *
-     * Deliberately its own operation rather than saving an empty string: an
-     * empty secret field means the operator did not retype it, and a plugin
-     * that read that as "delete the credential" would throw one away every
-     * time somebody changed the widget ID.
-     */
-    public function forgetApiKey(): void
+    public function forget(string ...$keys): void
     {
-        $this->store->forget('api_key');
+        foreach ($keys as $key) {
+            $this->store->forget($key);
+        }
     }
 }
