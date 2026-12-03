@@ -1,6 +1,7 @@
 #!/bin/bash
-# Uploads a plugin archive to the plugins platform through POST /api/v1/publish, then, unless
-# SKIP_IMAGES is set, the screenshots plugin.json lists through POST /plugins/{id}/images.
+# Uploads a plugin archive to the plugins platform through POST /api/v1/publish, then its icon
+# through POST /plugins/{id}/icon and, unless SKIP_IMAGES is set, the screenshots plugin.json
+# lists through POST /plugins/{id}/images.
 #
 # Each entry in "screenshots" is one upload: its light picture as `image`, its dark one as
 # `dark`, its caption, and the panel read from the file name (admin-, reseller-, client-), so
@@ -19,7 +20,7 @@
 #                                not replace them
 #
 # Exits 0 when the platform stored the archive (201) or already had these exact bytes (200).
-# A screenshot that fails to upload is a warning, not a failure: the archive is already
+# An icon or screenshot that fails to upload is a warning, not a failure: the archive is already
 # published, and the listing can always get a picture later from the dashboard.
 set -euo pipefail
 
@@ -74,6 +75,20 @@ case $status in
         exit 1
         ;;
 esac
+
+# The store does not read the icon out of the archive: it is an upload of its own, and a new
+# one replaces the old. A plugin.json can also name a heroicon, which is not a file.
+icon=$(jq -r '.icon // empty' plugin.json)
+if [ -n "$icon" ] && [ -f "$icon" ]; then
+    printf 'uploading %s\n' "$icon"
+    icon_status=$(curl -sS --retry 2 -o "$response" -w '%{http_code}' "${headers[@]}" \
+        -F "icon=@${icon}" "${url%/}/api/v1/plugins/${plugin}/icon") || icon_status=000
+
+    if [ "$icon_status" != "201" ]; then
+        printf 'warning: %s was refused (HTTP %s):\n' "$icon" "$icon_status" >&2
+    fi
+    cat "$response"; echo
+fi
 
 if [ -n "${SKIP_IMAGES:-}" ]; then
     exit 0
