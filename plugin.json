@@ -14,6 +14,38 @@
     "panel": ">=1.9.9",
     "icon": "icon.png",
     "category": "integrations",
+    "screenshots": [
+        {
+            "path": "screenshots/light/admin-overview.webp",
+            "dark": "screenshots/dark/admin-overview.webp",
+            "caption": "Chats, tickets and page visits over the last 14 days"
+        },
+        {
+            "path": "screenshots/light/admin-conversations.webp",
+            "dark": "screenshots/dark/admin-conversations.webp",
+            "caption": "Every chat your customers started, and whether somebody answered"
+        },
+        {
+            "path": "screenshots/light/admin-tickets.webp",
+            "dark": "screenshots/dark/admin-tickets.webp",
+            "caption": "Messages customers left for you to answer later"
+        },
+        {
+            "path": "screenshots/light/client-live-chat.webp",
+            "dark": "screenshots/dark/client-live-chat.webp",
+            "caption": "The customer starts a chat, sees your hours and reads common answers"
+        },
+        {
+            "path": "screenshots/light/admin-customer-page.webp",
+            "dark": "screenshots/dark/admin-customer-page.webp",
+            "caption": "Write the introduction, the hours and the answers customers see"
+        },
+        {
+            "path": "screenshots/light/admin-settings.webp",
+            "dark": "screenshots/dark/admin-settings.webp",
+            "caption": "Connect your tawk.to widget and its webhook"
+        }
+    ],
     "runtime": {
         "php": "^8.2",
         "entrypoint": "public/index.php",
