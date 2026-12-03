@@ -5,3 +5,6 @@ composer.lock
 # Written by the panel at install time. runtime.json holds a live API secret.
 /runtime.json
 /var/
+
+# Archives scripts/make-zip.sh builds.
+/build/
