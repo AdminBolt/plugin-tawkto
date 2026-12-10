@@ -2,8 +2,8 @@
     "$schema": "https://raw.githubusercontent.com/AdminBolt/plugin-sdk/main/schema/plugin.schema.json",
     "id": "tawkto",
     "name": "Tawk.to Live Chat",
-    "version": "1.1.1",
-    "description": "Live chat for your customers through tawk.to, with your hours and common answers on their page and every conversation and ticket listed in the admin panel.",
+    "version": "1.2.0",
+    "description": "Live chat for your customers through tawk.to: a link that opens the chat on tawk.to, with your hours and common answers on their page, and every conversation and ticket listed in the admin panel.",
     "author": {
         "name": "AdminBolt",
         "url": "https://adminbolt.com"
@@ -76,7 +76,14 @@
             "key": "webhook_secret",
             "type": "secret",
             "label": "Webhook secret key",
-            "help": "From the webhook you add in tawk.to. With it, conversations and tickets are listed in the panel."
+            "help": "From the webhook you add in tawk.to. With it, conversations and tickets are listed in the panel. Set only here; calls older than five minutes, or repeated, are ignored."
+        },
+        {
+            "key": "retention_days",
+            "type": "int",
+            "label": "Keep conversations and tickets for (days)",
+            "default": 90,
+            "help": "Visitor names, emails and countries and ticket senders are deleted from the panel after this many days. 0 keeps the latest 300 of each until newer ones replace them. Whole chats stay in tawk.to."
         },
         {
             "key": "identify_visitors",

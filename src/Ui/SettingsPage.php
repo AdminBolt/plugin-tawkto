@@ -15,6 +15,7 @@ use AdminBolt\Plugin\Ui\Text;
 use AdminBolt\Plugin\Ui\UiRequest;
 use AdminBolt\Plugin\Ui\UiResponse;
 use AdminBolt\TawkTo\Activity;
+use AdminBolt\TawkTo\Inbox;
 use AdminBolt\TawkTo\Settings;
 use AdminBolt\TawkTo\Widget;
 
@@ -38,7 +39,7 @@ final class SettingsPage
         $settings = Settings::for($this->plugin);
         $widget = Widget::fromSettings($this->plugin);
         $hasSecret = $settings->webhookSecret() !== '';
-        $check = (new Activity($this->plugin->store()))->lastCheck();
+        $check = (new Activity($this->plugin))->lastCheck();
 
         $page = Page::make('Chat Settings')
             ->subheading('The connection to your tawk.to account')
@@ -46,12 +47,20 @@ final class SettingsPage
                 Action::make('check-widget', 'Check the widget')
                     ->icon('heroicon-o-signal')
                     ->disabled(!$widget->isConfigured()),
-                Action::make('forget-webhook-secret', 'Remove the secret key')
-                    ->icon('heroicon-o-key')
+                Action::make('open-settings', $hasSecret ? 'Change the secret key' : 'Set the secret key')
+                    ->icon('heroicon-o-key'),
+                Action::make('purge-visitor-data', 'Delete stored visitor data')
+                    ->icon('heroicon-o-trash')
                     ->danger()
-                    ->disabled(!$hasSecret)
-                    ->confirm('New conversations and tickets stop being listed in the panel. Chat itself keeps working.'),
+                    ->confirm('Deletes every conversation, ticket and visit this panel has listed. Chats and tickets stay in tawk.to.'),
             );
+
+        if ($settings->hasLegacyWebhookSecret() && !$hasSecret) {
+            $page->add(
+                Alert::warning('An earlier version kept the webhook secret key here, and it is no longer used. Enter it again with Set the secret key, or conversations and tickets are refused.')
+                    ->title('The webhook secret key has moved')
+            );
+        }
 
         if ($check !== null) {
             $page->add($check['reachable'] ? Alert::success($check['message']) : Alert::warning($check['message']));
@@ -73,9 +82,9 @@ final class SettingsPage
                                     ->value($widget->widgetId)
                                     ->placeholder('default')
                                     ->help('The BBBB part of the same link.'),
-                                Field::secret('webhook_secret', 'Webhook secret key')
-                                    ->placeholder($hasSecret ? 'Stored. Leave blank to keep it.' : 'Not set')
-                                    ->help('From the webhook you add in tawk.to, as described below.'),
+                                Field::number('retention_days', 'Keep conversations and tickets for (days)')
+                                    ->value($settings->retentionDays())
+                                    ->help('Names, emails and countries older than this are deleted from the panel. 0 keeps the latest 300 of each. Whole chats stay in tawk.to.'),
                                 Field::toggle('identify_visitors', 'Tell the agent which account is chatting')
                                     ->value($settings->enabled('identify_visitors'))
                                     ->help('Tags the chat with the customer\'s account username. Nothing else about the customer is sent.'),
@@ -92,7 +101,7 @@ final class SettingsPage
                         '1. In the [tawk.to dashboard](https://dashboard.tawk.to), open Administration and then Webhooks, and add a webhook.',
                         sprintf('2. As its address, enter the address you open this panel at (up to the first `/` after the host name), followed by `%s`', $this->webhookPath()),
                         '3. Choose all four events: chat start, chat end, new chat transcript and new ticket.',
-                        '4. Copy the webhook\'s secret key into the form above and save.',
+                        '4. Choose **Set the secret key** at the top of this page and paste the webhook\'s secret key into the panel\'s form for this plugin. It is kept there only.',
                     ])))
             );
     }
@@ -122,29 +131,33 @@ final class SettingsPage
             'sidebar_link' => filter_var($request->input('sidebar_link'), FILTER_VALIDATE_BOOL),
         ];
 
-        // The stored key is never sent to the page, so blank means unchanged.
-        $secret = trim((string) $request->input('webhook_secret', ''));
+        $days = trim((string) $request->input('retention_days', '90'));
 
-        if ($secret !== '') {
-            $values['webhook_secret'] = $secret;
+        if (!ctype_digit($days) || (int) $days > 3650) {
+            return UiResponse::invalid(['retention_days' => ['Enter a number of days from 0 to 3650.']], 'Nothing was saved.');
         }
+
+        $values['retention_days'] = (int) $days;
 
         $settings = Settings::for($this->plugin);
         $settings->save($values);
         // What versions before 1.1 kept and nothing reads any more.
         $settings->forget('api_key', 'display');
+        // Kept by 1.1; the panel's own setting is the only home of the secret now.
+        $settings->forget('webhook_secret');
 
-        (new Activity($this->plugin->store()))->forgetCheck();
+        (new Activity($this->plugin))->forgetCheck();
 
         return UiResponse::notify('Settings saved.');
     }
 
-    public function forgetWebhookSecret(UiRequest $request): UiResponse
+    /** Everything this plugin has listed about visitors, apart from the settings. */
+    public function purgeVisitorData(UiRequest $request): UiResponse
     {
-        // Saved as empty, so that one set in the panel's own form goes too.
-        Settings::for($this->plugin)->save(['webhook_secret' => '']);
+        Inbox::for($this->plugin)->purge();
+        (new Activity($this->plugin))->forgetVisits();
 
-        return UiResponse::notify('The secret key is removed.');
+        return UiResponse::notify('Stored visitor data is deleted.');
     }
 
     /** Ask tawk.to whether the two IDs name a widget that exists. */
@@ -170,7 +183,7 @@ final class SettingsPage
             default => sprintf('tawk.to answered with an error (%d). Try again in a few minutes.', $status),
         };
 
-        (new Activity($this->plugin->store()))->recordCheck($found, $message);
+        (new Activity($this->plugin))->recordCheck($found, $message);
 
         return $found ? UiResponse::notify($message) : UiResponse::warning($message);
     }

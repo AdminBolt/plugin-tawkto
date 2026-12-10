@@ -13,6 +13,9 @@ use AdminBolt\Plugin\Webhook\WebhookResponse;
  */
 final class Webhook
 {
+    /** How far an event's time may be from ours, in seconds. */
+    public const TOLERANCE = 300;
+
     public function __construct(private readonly Plugin $plugin)
     {
     }
@@ -25,7 +28,24 @@ final class Webhook
             return WebhookResponse::refuse();
         }
 
-        Inbox::for($this->plugin)->record($request->json());
+        $event = $request->json();
+        $inbox = Inbox::for($this->plugin);
+
+        // The signature covers the body, so a captured call verifies for ever.
+        // Its own time stops it being played back later.
+        $at = is_string($event['time'] ?? null) ? strtotime($event['time']) : false;
+
+        if ($at === false || abs(time() - $at) > self::TOLERANCE) {
+            return WebhookResponse::refuse(400, 'The event is too old or has no time.');
+        }
+
+        // tawk.to sends an event again when it is not sure it arrived, so an
+        // exact repeat inside the window is answered as received and ignored.
+        if (!$inbox->firstSight(hash('sha256', $request->body()), self::TOLERANCE * 2)) {
+            return WebhookResponse::ok();
+        }
+
+        $inbox->record($event);
 
         return WebhookResponse::ok();
     }

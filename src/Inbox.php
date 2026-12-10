@@ -21,13 +21,79 @@ final class Inbox
     private const FILE = 'inbox.json';
     private const LIMIT = 300;
 
-    private function __construct(private readonly string $file)
+    private function __construct(private readonly string $file, private readonly int $retentionDays = 0)
     {
     }
 
     public static function for(Plugin $plugin): self
     {
-        return new self($plugin->config()->path('data') . '/' . self::FILE);
+        return new self(
+            $plugin->config()->path('data') . '/' . self::FILE,
+            Settings::for($plugin)->retentionDays()
+        );
+    }
+
+    /**
+     * Whether this event has not been seen in the last few minutes, and from
+     * now on it has. Only a hash is kept, never the event.
+     */
+    public function firstSight(string $digest, int $window): bool
+    {
+        $first = true;
+
+        $this->locked(static function (Store $store) use ($digest, $window, &$first): void {
+            $seen = array_filter(
+                (array) $store->get('seen', []),
+                static fn (mixed $at): bool => is_int($at) && $at > time() - $window
+            );
+
+            $first = !isset($seen[$digest]);
+            $seen[$digest] = time();
+
+            $store->put('seen', array_slice($seen, -500, null, true));
+        });
+
+        return $first;
+    }
+
+    /** Everything kept about conversations and tickets, counts included. */
+    public function purge(): void
+    {
+        $this->locked(static function (Store $store): void {
+            foreach (['chats', 'tickets', 'chats_by_day', 'tickets_by_day', 'last_event_at', 'seen'] as $key) {
+                $store->forget($key);
+            }
+        });
+    }
+
+    /**
+     * Drops what is older than the retention period. Cheap when nothing is:
+     * it only takes the lock and writes when something has expired.
+     */
+    public function expire(): void
+    {
+        if ($this->retentionDays <= 0) {
+            return;
+        }
+
+        $cutoff = time() - $this->retentionDays * 86400;
+        $expired = static fn (array $rows, string $dated): bool => array_filter(
+            $rows,
+            static fn (mixed $row): bool => !is_array($row) || (int) strtotime((string) ($row[$dated] ?? '')) < $cutoff
+        ) !== [];
+
+        if (!$expired($this->list('chats'), 'started_at') && !$expired($this->list('tickets'), 'created_at')) {
+            return;
+        }
+
+        $this->locked(static function (Store $store) use ($cutoff): void {
+            foreach (['chats' => 'started_at', 'tickets' => 'created_at'] as $list => $dated) {
+                $store->put($list, array_filter(
+                    (array) $store->get($list, []),
+                    static fn (mixed $row): bool => is_array($row) && (int) strtotime((string) ($row[$dated] ?? '')) >= $cutoff
+                ));
+            }
+        });
     }
 
     /** @param array<string, mixed> $event */
@@ -59,6 +125,8 @@ final class Inbox
      */
     public function chats(): array
     {
+        $this->expire();
+
         return array_map(
             static fn (array $chat): array => [...$chat, 'status' => self::status($chat)],
             $this->newest('chats', 'started_at')
@@ -68,6 +136,8 @@ final class Inbox
     /** @return list<array<string, mixed>> newest first */
     public function tickets(): array
     {
+        $this->expire();
+
         return $this->newest('tickets', 'created_at');
     }
 
@@ -145,7 +215,7 @@ final class Inbox
             return;
         }
 
-        $this->locked(static function (Store $store) use ($list, $dated, $id, $event, $values): void {
+        $this->locked(function (Store $store) use ($list, $dated, $id, $event, $values): void {
             $rows = (array) $store->get($list, []);
             $byDay = (array) $store->get($list . '_by_day', []);
 
@@ -157,6 +227,10 @@ final class Inbox
 
             uasort($rows, static fn (array $a, array $b): int => strtotime($b[$dated]) <=> strtotime($a[$dated]));
 
+            $rows = $this->retentionDays > 0
+                ? array_filter($rows, fn (array $row): bool => (int) strtotime($row[$dated]) >= time() - $this->retentionDays * 86400)
+                : $rows;
+
             $store->merge([
                 $list => array_slice($rows, 0, self::LIMIT, true),
                 $list . '_by_day' => $byDay,
@@ -165,7 +239,20 @@ final class Inbox
         });
     }
 
-    /** @param array<string, mixed> $chat */
+    /**
+     * The status a list shows. tawk.to's webhook has no status of its own,
+     * so it is inferred:
+     *
+     * - Answered or Missed only once the transcript arrives: Answered when an
+     *   agent wrote at least one message in it, Missed when none did. An
+     *   agent who joined and said nothing counts as Missed, and so does a
+     *   chat the visitor left before anyone could write.
+     * - Ended when the end event arrived and no transcript has yet.
+     * - Open while neither has. The end event can be lost, so a chat that
+     *   started over a day ago and has no transcript is shown as Ended.
+     *
+     * @param array<string, mixed> $chat
+     */
     private static function status(array $chat): string
     {
         return match (true) {
