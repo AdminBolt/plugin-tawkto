@@ -49,7 +49,7 @@ final class PluginTest extends TestCase
         return $panel->action('settings', 'save-settings', input: $input + [
             'property_id' => self::PROPERTY,
             'widget_id' => 'default',
-            'webhook_secret' => '',
+            'retention_days' => 90,
             'identify_visitors' => true,
             'sidebar_link' => true,
         ], panel: 'admin');
@@ -118,7 +118,7 @@ final class PluginTest extends TestCase
     {
         $panel = $this->panel();
 
-        foreach (['save-settings', 'forget-webhook-secret', 'save-customer-page', 'clear-conversations'] as $action) {
+        foreach (['save-settings', 'purge-visitor-data', 'save-customer-page', 'clear-conversations'] as $action) {
             $result = $panel->action('live-chat', $action, input: ['property_id' => 'aaaaaaaaaaaaaaaaaaaaaaaa'], account: 'acme');
 
             self::assertSame('Only an administrator can do that.', $result->message(), $action);
@@ -200,24 +200,126 @@ final class PluginTest extends TestCase
         self::assertSame(403, $this->event($this->panel(['property_id' => self::PROPERTY]), $event, '')->status);
     }
 
-    public function test_a_blank_secret_keeps_the_stored_one_and_it_is_never_drawn(): void
+    public function test_the_secret_lives_only_in_the_panels_setting(): void
     {
-        $panel = $this->panel([]);
+        $panel = $this->panel(['property_id' => self::PROPERTY]);
 
-        self::assertSame([], $this->saveSettings($panel, ['webhook_secret' => 'first-secret'])->errors());
-        $this->saveSettings($panel, ['widget_id' => 'second']);
+        // A key an older version kept in the plugin's data is not read.
+        Settings::for($panel->plugin())->save(['webhook_secret' => 'old-secret']);
+        self::assertSame('', Settings::for($panel->plugin())->webhookSecret());
+        self::assertTrue(Settings::for($panel->plugin())->hasLegacyWebhookSecret());
+        self::assertSame(403, $this->event($panel, ['event' => 'chat:start', 'chatId' => 'c'], 'old-secret')->status);
+        self::assertTrue($panel->page('settings', panel: 'admin')->contains('The webhook secret key has moved'));
 
-        self::assertSame('first-secret', Settings::for($panel->plugin())->webhookSecret());
-        self::assertSame('second', Widget::fromSettings($panel->plugin())->widgetId);
-        self::assertFalse($panel->page('settings', panel: 'admin')->contains('first-secret'));
+        // Saving the form drops it, and never draws the panel's own.
+        $this->saveSettings($panel);
+        self::assertFalse(Settings::for($panel->plugin())->hasLegacyWebhookSecret());
+        self::assertFalse($this->panel()->page('settings', panel: 'admin')->contains(self::SECRET));
     }
 
-    public function test_the_secret_can_be_removed_wherever_it_was_set(): void
+    public function test_an_old_event_is_refused(): void
     {
         $panel = $this->panel();
-        $panel->action('settings', 'forget-webhook-secret', panel: 'admin');
+        $event = ['event' => 'chat:start', 'chatId' => 'chat-1', 'time' => gmdate('c', time() - 3600)];
 
-        self::assertSame('', Settings::for($panel->plugin())->webhookSecret());
+        self::assertSame(400, $this->event($panel, $event)->status);
+        self::assertSame([], Inbox::for($panel->plugin())->chats());
+
+        $body = json_encode(['event' => 'chat:start', 'chatId' => 'chat-1'], JSON_THROW_ON_ERROR);
+        $timeless = $panel->webhook('events', $body, ['X-Tawk-Signature' => hash_hmac('sha1', $body, self::SECRET)]);
+        self::assertSame(400, $timeless->status);
+    }
+
+    public function test_the_same_call_played_back_is_answered_and_ignored(): void
+    {
+        $panel = $this->panel();
+        $body = json_encode(['event' => 'chat:start', 'chatId' => 'chat-1', 'time' => gmdate('c'), 'message' => ['text' => 'Hi']], JSON_THROW_ON_ERROR);
+        $headers = ['X-Tawk-Signature' => hash_hmac('sha1', $body, self::SECRET)];
+
+        self::assertSame(200, $panel->webhook('events', $body, $headers)->status);
+
+        // The visitor's row is cleared; a replay must not bring it back.
+        Inbox::for($panel->plugin())->clearChats();
+        self::assertSame(200, $panel->webhook('events', $body, $headers)->status);
+        self::assertSame([], Inbox::for($panel->plugin())->chats());
+    }
+
+    public function test_a_ticket_arrives_through_the_route_with_its_text_cut_to_size(): void
+    {
+        $panel = $this->panel();
+        $result = $this->event($panel, [
+            'event' => 'ticket:create',
+            'requester' => ['name' => str_repeat('n', 300), 'email' => 'jo@example.com'],
+            'ticket' => ['id' => 'ticket-9', 'humanId' => 9, 'subject' => str_repeat('s', 500), 'message' => 'Private body'],
+        ]);
+
+        self::assertSame(200, $result->status);
+
+        $row = $panel->page('tickets', panel: 'admin')->rows()[0];
+        self::assertSame(9, $row['number']);
+        self::assertSame(200, mb_strlen($row['subject']));
+        self::assertSame(100, mb_strlen($row['name']));
+        self::assertFalse($panel->page('tickets', panel: 'admin')->contains('Private body'));
+    }
+
+    public function test_a_ticket_without_an_id_or_with_a_wrong_signature_is_not_listed(): void
+    {
+        $panel = $this->panel();
+
+        self::assertSame(200, $this->event($panel, ['event' => 'ticket:create', 'ticket' => ['humanId' => 1, 'subject' => 'No id']])->status);
+        self::assertSame(403, $this->event($panel, ['event' => 'ticket:create', 'ticket' => ['id' => 't1']], 'wrong')->status);
+        self::assertSame([], Inbox::for($panel->plugin())->tickets());
+    }
+
+    public function test_a_ticket_is_forgotten_after_the_retention_period(): void
+    {
+        $panel = $this->panel(['property_id' => self::PROPERTY, 'webhook_secret' => self::SECRET, 'retention_days' => 30]);
+        $old = gmdate('c', time() - 40 * 86400);
+
+        // Too old to arrive through the route, so written as a past event would have been.
+        $inbox = Inbox::for($panel->plugin());
+        $inbox->record(['event' => 'ticket:create', 'time' => $old, 'ticket' => ['id' => 'old', 'humanId' => 1, 'subject' => 'Old']]);
+        $this->event($panel, ['event' => 'ticket:create', 'ticket' => ['id' => 'new', 'humanId' => 2, 'subject' => 'New']]);
+
+        self::assertSame([2], array_column($inbox->tickets(), 'number'));
+    }
+
+    public function test_retention_zero_keeps_everything_and_the_form_refuses_nonsense(): void
+    {
+        $panel = $this->panel(['property_id' => self::PROPERTY, 'webhook_secret' => self::SECRET, 'retention_days' => 0]);
+        Inbox::for($panel->plugin())->record(['event' => 'ticket:create', 'time' => gmdate('c', time() - 900 * 86400), 'ticket' => ['id' => 'old', 'humanId' => 1, 'subject' => 'Old']]);
+
+        self::assertCount(1, Inbox::for($panel->plugin())->tickets());
+        self::assertArrayHasKey('retention_days', $this->saveSettings($panel, ['retention_days' => '-5'])->errors());
+        self::assertSame([], $this->saveSettings($panel, ['retention_days' => '14'])->errors());
+        self::assertSame(14, Settings::for($panel->plugin())->retentionDays());
+    }
+
+    public function test_visitor_data_can_be_deleted_in_one_step(): void
+    {
+        $panel = $this->panel();
+        $this->event($panel, ['event' => 'chat:start', 'chatId' => 'chat-1', 'visitor' => ['email' => 'jo@example.com']]);
+        $this->event($panel, ['event' => 'ticket:create', 'ticket' => ['id' => 't1', 'humanId' => 1, 'subject' => 'Hi'], 'requester' => ['email' => 'jo@example.com']]);
+        $panel->page('live-chat', 'acme');
+
+        $panel->action('settings', 'purge-visitor-data', panel: 'admin');
+
+        $inbox = Inbox::for($panel->plugin());
+        self::assertSame([[], [], []], [$inbox->chats(), $inbox->tickets(), $panel->plugin()->store()->get('recent', [])]);
+        self::assertSame([], $inbox->chatsByDay());
+    }
+
+    public function test_visits_are_counted_each_time(): void
+    {
+        $panel = $this->panel();
+
+        foreach (['acme', 'beta', 'acme'] as $account) {
+            $panel->page('live-chat', $account);
+        }
+
+        $store = $panel->plugin()->store();
+        self::assertSame([gmdate('Y-m-d') => 3], $store->get('opens_by_day'));
+        self::assertCount(3, $store->get('recent'));
     }
 
     public function test_a_wrong_id_is_refused_under_its_field(): void

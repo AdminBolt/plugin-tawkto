@@ -31,7 +31,7 @@ final class OverviewPage
 
     public function render(UiRequest $request): Page
     {
-        $activity = new Activity($this->plugin->store());
+        $activity = new Activity($this->plugin);
         $inbox = Inbox::for($this->plugin);
         $today = gmdate('Y-m-d');
         $missed = $inbox->missed(7);
@@ -104,7 +104,7 @@ final class OverviewPage
 
     public function clearVisits(UiRequest $request): UiResponse
     {
-        (new Activity($this->plugin->store()))->forgetRecent();
+        (new Activity($this->plugin))->forgetRecent();
 
         return UiResponse::notify('The list of visits is cleared.');
     }

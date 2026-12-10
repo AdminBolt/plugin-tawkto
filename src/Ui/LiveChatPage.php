@@ -41,7 +41,7 @@ final class LiveChatPage
 
         $account = $request->hostingAccountUsername() ?? (string) ($request->viewer['username'] ?? '');
 
-        (new Activity($this->plugin->store()))->opened($account, (string) $request->viewerName());
+        (new Activity($this->plugin))->opened($account, (string) $request->viewerName());
 
         $chat = Section::make('Talk to us')
             ->icon('heroicon-o-chat-bubble-left-right')

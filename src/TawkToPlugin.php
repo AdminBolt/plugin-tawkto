@@ -48,7 +48,7 @@ final class TawkToPlugin
         self::adminAction($plugin, 'open-settings', $settings->open(...));
         self::adminAction($plugin, 'save-settings', $settings->save(...));
         self::adminAction($plugin, 'check-widget', $settings->check(...));
-        self::adminAction($plugin, 'forget-webhook-secret', $settings->forgetWebhookSecret(...));
+        self::adminAction($plugin, 'purge-visitor-data', $settings->purgeVisitorData(...));
         self::adminAction($plugin, 'save-customer-page', $customerPage->save(...));
         self::adminAction($plugin, 'clear-conversations', $conversations->clear(...));
         self::adminAction($plugin, 'clear-tickets', $tickets->clear(...));
@@ -68,7 +68,7 @@ final class TawkToPlugin
                 return Health::failing($problems[0]);
             }
 
-            $check = (new Activity($plugin->store()))->lastCheck();
+            $check = (new Activity($plugin))->lastCheck();
 
             return $check !== null && !$check['reachable'] ? Health::degraded($check['message']) : Health::ok();
         });
@@ -79,7 +79,7 @@ final class TawkToPlugin
             $changed = array_filter((array) $hook->payload('changed', []), 'is_string');
 
             Settings::for($plugin)->forget(...array_values($changed));
-            (new Activity($plugin->store()))->forgetCheck();
+            (new Activity($plugin))->forgetCheck();
 
             return HookResponse::ok();
         });

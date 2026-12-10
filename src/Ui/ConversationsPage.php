@@ -76,7 +76,7 @@ final class ConversationsPage
     public static function withWebhookNotice(Plugin $plugin, Page $page): Page
     {
         return Settings::for($plugin)->webhookSecret() !== '' ? $page : $page->add(
-            Alert::info('Nothing is listed here until tawk.to is told to report to this panel. The steps are in Chat Settings.')
+            Alert::info('Nothing is listed here until tawk.to is told to report to this panel. The steps and the secret key are in Chat Settings.')
                 ->title('The webhook is not set up')
                 ->action(Action::make('open-settings', 'Open settings')->primary())
         );
