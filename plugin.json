@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/AdminBolt/plugin-sdk/main/schema/plugin.schema.json",
     "id": "tawkto",
     "name": "Tawk.to Live Chat",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "description": "Live chat for your customers through tawk.to: a link that opens the chat on tawk.to, with your hours and common answers on their page, and every conversation and ticket listed in the admin panel.",
     "author": {
         "name": "AdminBolt",
